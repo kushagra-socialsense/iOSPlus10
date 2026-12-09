@@ -1,0 +1,39 @@
+name: negroni-gl
+# Builds the GL path (scripts/gpu/gl-build.sh): Mesa 25.0.7 gallium freedreno (A730) + negronigl.dylib (EAGL shim for
+# backboardd's CoreAnimation OpenGL ES renderer) + ngl_test + NegroniGL.bundle. backboardd itself is staged off-CI.
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: runner label
+        default: macos-15-intel
+jobs:
+  build:
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 150
+    env:
+      NO_IMPORT_CHECK: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: submodules
+        run: |
+          git submodule update --init external/hackios-xnu-userland
+          git -C external/hackios-xnu-userland cat-file -e b4c5513e2df93689895d21fd3b93b723a7bcfdd3^{commit}
+      - name: tools
+        run: |
+          mkdir -p "$HOME/.docker-colima" && echo '{"currentContext":"colima"}' > "$HOME/.docker-colima/config.json"
+          brew install ninja bison || true
+      - name: gl-build
+        run: bash -x scripts/gpu/gl-build.sh 2>&1 | tail -300; exit ${PIPESTATUS[0]}
+      - name: pack
+        run: |
+          cd out/gpu
+          tar -czf negroni-gl-stage.tgz stage
+          tar -czf negroni-gl-unstripped.tgz negronigl.dylib NegroniGL.bundle ngl_test 2>/dev/null || true
+          shasum -a 256 negroni-gl-stage.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: negroni-gl
+          path: |
+            out/gpu/negroni-gl-stage.tgz
+            out/gpu/negroni-gl-unstripped.tgz
