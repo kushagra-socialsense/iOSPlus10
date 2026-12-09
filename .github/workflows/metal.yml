@@ -21,13 +21,16 @@ jobs:
           git -C external/hackios-xnu-userland cat-file -e b4c5513e2df93689895d21fd3b93b723a7bcfdd3^{commit}
       - name: tools
         run: |
+          # scripts/lib/env.sh (sourced under set -e) ends with `[ -d ~/.docker/contexts ] && cp ...` when the Colima
+          # Docker config is missing: on a fresh runner that returns 1 and every build script exits silently.
+          mkdir -p "$HOME/.docker-colima" && echo '{"currentContext":"colima"}' > "$HOME/.docker-colima/config.json"
           xcodebuild -version || true
           ls -d /Applications/Xcode*.app
           brew install ninja bison llvm vulkan-headers glslang || true
           echo "LLVM_AS=$(brew --prefix llvm)/bin/llvm-as" >> "$GITHUB_ENV"
           command -v rustup || (curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal && echo "$HOME/.cargo/bin" >> "$GITHUB_PATH")
       - name: turnip
-        run: scripts/gpu/turnip-build.sh
+        run: bash -x scripts/gpu/turnip-build.sh 2>&1 | tail -400; exit ${PIPESTATUS[0]}
       - name: fetch metal sources
         run: scripts/metal/fetch-sources.sh
       - name: bridge
