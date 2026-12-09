@@ -1,0 +1,45 @@
+name: negroni-metal
+# Builds the iOS 16 (20H392) Metal path: Turnip (Mesa 25.0.7, msm KMD over RedwoodGPU), the metal2vulkan bridge and
+# NegroniMetal.bundle, staged as out/metal/stage (scripts/metal/build.sh). Import check runs off-CI against the root.
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 150
+    env:
+      NO_IMPORT_CHECK: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: submodules (only the three the Metal path reads)
+        run: |
+          git submodule update --init external/hackios-xnu-userland external/ios-flame external/metal2vulkan
+          git -C external/hackios-xnu-userland cat-file -e b4c5513e2df93689895d21fd3b93b723a7bcfdd3^{commit}
+      - name: tools
+        run: |
+          xcodebuild -version || true
+          ls -d /Applications/Xcode*.app
+          brew install ninja bison llvm vulkan-headers glslang || true
+          echo "LLVM_AS=$(brew --prefix llvm)/bin/llvm-as" >> "$GITHUB_ENV"
+          command -v rustup || (curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal && echo "$HOME/.cargo/bin" >> "$GITHUB_PATH")
+      - name: turnip
+        run: scripts/gpu/turnip-build.sh
+      - name: fetch metal sources
+        run: scripts/metal/fetch-sources.sh
+      - name: bridge
+        run: scripts/metal/build-bridge.sh ios
+      - name: plugin + probes
+        run: scripts/metal/build.sh
+      - name: pack
+        run: |
+          cd out/metal
+          tar -czf negroni-metal-stage.tgz stage
+          [ -d NegroniMetal.dSYM ] && tar -czf negroni-metal-dsym.tgz NegroniMetal.dSYM || true
+          shasum -a 256 negroni-metal-stage.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: negroni-metal
+          path: |
+            out/metal/negroni-metal-stage.tgz
+            out/metal/negroni-metal-dsym.tgz
+            out/gpu/turnip/nm-m.txt
