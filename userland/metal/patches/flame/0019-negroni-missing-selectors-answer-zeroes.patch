@@ -1,0 +1,49 @@
+NegroniMetal: answer a selector an NBObject lacks with zeroes (NativeMetal's forwarding), not an exception:
+SpringBoard aborted on CoreImage's -[MTLFunction libraryData] (boot 25: 9 resprings; boot 26: a loop).
+
+diff --git a/phone/metal2/NativeBridgeMetalFrontend.mm b/phone/metal2/NativeBridgeMetalFrontend.mm
+index 4a0a464..532a359 100644
+--- a/phone/metal2/NativeBridgeMetalFrontend.mm
++++ b/phone/metal2/NativeBridgeMetalFrontend.mm
+@@ -159,6 +159,41 @@ static void journal(const std::string &line) {
+  noteProblem([NSString stringWithFormat:@"missing %s %s",class_getName(object_getClass(self)),sel_getName(selector)]);
+  [super doesNotRecognizeSelector:selector];
+ }
++// NegroniMetal (flame/0019, as NativeMetal's missingSignature/answerMissing): a selector the object lacks is answered with
++// zeroes (nil, NO, 0, a zeroed struct) instead of NSInvalidArgumentException. 20H392 CoreImage sends the SPI
++// -[MTLFunction libraryData] from CI::MetalMainProgram::compileAsync and SpringBoard aborted on it (9 resprings in boot 25,
++// a respring loop in boot 26). respondsToSelector: still answers NO; each class/selector pair is logged once.
++- (NSMethodSignature *)methodSignatureForSelector:(SEL)selector {
++ NSMethodSignature *signature=[super methodSignatureForSelector:selector];
++ if(signature)return signature;
++ static NSMutableSet *seen;
++ NSString *key=[NSString stringWithFormat:@"%s %s",class_getName(object_getClass(self)),sel_getName(selector)];
++ bool first=false;
++ @synchronized([NBObject class]){if(!seen)seen=[NSMutableSet new];if(![seen containsObject:key]){[seen addObject:key];first=true;}}
++ if(first){
++  if(gMissing)gMissing(class_getName(object_getClass(self)),sel_getName(selector));
++  noteProblem([NSString stringWithFormat:@"missing %@ (answered with zeroes)",key]);
++ }
++ const char *types=NULL;
++ for(Class c=object_getClass(self);c&&!types;c=class_getSuperclass(c)){
++  unsigned count=0;
++  Protocol * __unsafe_unretained *protocols=class_copyProtocolList(c,&count);
++  for(unsigned i=0;i<count&&!types;i++){
++   for(int required=1;required>=0&&!types;required--){
++    struct objc_method_description d=protocol_getMethodDescription(protocols[i],selector,required,YES);
++    if(d.types)types=d.types;
++   }
++  }
++  free(protocols);
++ }
++ return [NSMethodSignature signatureWithObjCTypes:types?types:"@@:"];
++}
++- (void)forwardInvocation:(NSInvocation *)invocation {
++ const NSUInteger length=invocation.methodSignature.methodReturnLength;
++ if(!length)return;
++ alignas(16) unsigned char zero[256]={};
++ if(length<=sizeof zero)[invocation setReturnValue:zero];
++}
+ @end
+ 
+ // ---- resources ----
