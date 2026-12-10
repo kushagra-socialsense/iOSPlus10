@@ -168,7 +168,7 @@ upload_internal(GLenum format, GLenum type)
  * Each bind copies again, so a new frame (a new or refilled surface that CA binds again) is seen.
  */
 static bool
-plane_copy(IOSurfaceRef s, GLenum target, GLenum format, GLenum type, uint32_t plane, const char *why)
+plane_copy(IOSurfaceRef s, GLenum target, GLenum format, GLenum type, uint32_t plane, bool argb, const char *why)
 {
 	static unsigned logged;
 	static int on = -1;
@@ -179,7 +179,13 @@ plane_copy(IOSurfaceRef s, GLenum target, GLenum format, GLenum type, uint32_t p
 	size_t h = planes ? IOSurfaceGetHeightOfPlane(s, plane) : IOSurfaceGetHeight(s);
 	size_t row = planes ? IOSurfaceGetBytesPerRowOfPlane(s, plane) : IOSurfaceGetBytesPerRow(s);
 	size_t bpe = planes ? IOSurfaceGetBytesPerElementOfPlane(s, plane) : IOSurfaceGetBytesPerElement(s);
-	if (format == 0) {              /* CA did not say: by the plane's element size */
+	if (argb) {                     /* s22 0700: like the GPU import, RGBA8 storage + the ARGB swizzle */
+		format = GL_RGBA;
+		type = GL_UNSIGNED_BYTE;
+	} else if (format == 0 && !planes) {    /* s22 0700: one plane: by its pixel format, as the GPU import */
+		upload_format(IOSurfaceGetPixelFormat(s), bpe, &format, &type);
+	}
+	if (!argb && format == 0) {     /* CA did not say: by the plane's element size */
 		format = bpe == 1 ? GL_LUMINANCE : bpe == 2 ? GL_LUMINANCE_ALPHA : bpe == 4 ? GL_BGRA_EXT : 0;
 		type = GL_UNSIGNED_BYTE;
 	}
@@ -206,7 +212,7 @@ plane_copy(IOSurfaceRef s, GLenum target, GLenum format, GLenum type, uint32_t p
 	struct ngl_state *st = ngl_cur ? ngl_cur->st : NULL;
 	GLuint tex = 0;
 	glGetIntegerv(GL_TEXTURE_BINDING_2D, (GLint *)&tex);
-	if (st) { ngl_copy_forget(st, tex); ngl_set_swizzle(st, target, false); }
+	if (st) { ngl_copy_forget(st, tex); ngl_set_swizzle(st, target, argb); }
 	for (int i = 0; i < 8 && glGetError() != GL_NO_ERROR; i++) {
 		/* an older error must not be taken as this upload's */
 	}
@@ -232,7 +238,7 @@ ngl_bind_surface(IOSurfaceRef s, GLenum target, GLenum format, GLenum type, uint
 {
 	static unsigned logged;
 	if (s == NULL) return false;
-	if (plane != 0 || IOSurfaceGetPlaneCount(s) > 1) return plane_copy(s, target, format, type, plane, why);
+	if (plane != 0 || IOSurfaceGetPlaneCount(s) > 1) return plane_copy(s, target, format, type, plane, false, why);
 	size_t w = IOSurfaceGetWidth(s), h = IOSurfaceGetHeight(s), pitch = IOSurfaceGetBytesPerRow(s);
 	unsigned ifmt = 0;
 	enum pipe_format pf = format ? gl_format(format, type, &ifmt) :
@@ -250,6 +256,20 @@ ngl_bind_surface(IOSurfaceRef s, GLenum target, GLenum format, GLenum type, uint
 		.stride = (unsigned)pitch, .format = pf, .modifier = DRM_FORMAT_MOD_LINEAR,
 	};
 	uint32_t pixel_format = IOSurfaceGetPixelFormat(s);
+	/*
+	 * s22 0700: freedreno (a6xx) takes a linear texture only with a 64-byte pitch; CA's wrapped images and
+	 * small layers (194x237 pitch 776, 1125x2436 pitch 4500, 180x180 pitch 720 ...) have tight rows, so their
+	 * import failed and every such layer drew as a black box. Those surfaces are sampled from a CPU copy
+	 * (plane_copy, again on every bind, as for video planes). NEGRONIGL_UNALIGNED_COPY=0: refuse as before.
+	 */
+	static int unaligned_copy = -1;
+	if (unaligned_copy < 0) unaligned_copy = ngl_env_on("NEGRONIGL_UNALIGNED_COPY", true) ? 1 : 0;
+	if (!ngl_soft() && unaligned_copy && target != GL_RENDERBUFFER && pitch % 64 != 0) {
+		static unsigned ulogged;
+		if (ulogged++ < 8) ngl_log("negronigl: %s: IOSurface %u pitch %u not 64-byte aligned (%ux%u format %#x): "
+		    "CPU copy", why, IOSurfaceGetID(s), (unsigned)pitch, (unsigned)w, (unsigned)h, pixel_format);
+		return plane_copy(s, target, format, type, 0, argb, why);
+	}
 	if (!ngl_soft()) {
 		/* freedreno: the surface's pages as a GEM buffer (kernel import, "dma-buf fd" = surface ID) */
 		struct redwood_drm_surface info = {.surface = IOSurfaceGetID(s)};
@@ -268,8 +288,11 @@ ngl_bind_surface(IOSurfaceRef s, GLenum target, GLenum format, GLenum type, uint
 	struct pipe_resource *res = screen && screen->resource_from_handle ?
 	    screen->resource_from_handle(screen, &templ, &wh, PIPE_HANDLE_USAGE_FRAMEBUFFER_WRITE) : NULL;
 	if (res == NULL) {
-		if (logged++ < 32) ngl_log("negronigl: %s: IOSurface %u import failed (%ux%u pitch %u format %#x)",
-		    why, IOSurfaceGetID(s), (unsigned)w, (unsigned)h, (unsigned)pitch, pixel_format);
+		if (logged++ < 32) ngl_log("negronigl: %s: IOSurface %u import failed (%ux%u pitch %u format %#x)%s",
+		    why, IOSurfaceGetID(s), (unsigned)w, (unsigned)h, (unsigned)pitch, pixel_format,
+		    unaligned_copy && target != GL_RENDERBUFFER ? ": CPU copy" : "");
+		/* s22 0700: any other refused import: the CPU copy too, rather than a black layer */
+		if (unaligned_copy && target != GL_RENDERBUFFER) return plane_copy(s, target, format, type, 0, argb, why);
 		return false;
 	}
 	struct ngl_image img = {.res = res, .format = pf, .internalformat = ifmt};
