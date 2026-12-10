@@ -1,0 +1,52 @@
+NegroniMetal change to metal2vulkan f6a96b7d (after m2v/0003): NEGRONIMETAL_HOST_INVALIDATE turns the per-command-buffer
+host import invalidate (m2v/0001) off: 0 = every process, off:NAME,NAME = those processes, else on (default, as before).
+For processes without CPU readers of GPU-written imports (backboardd: GPU composition, GPU framebuffer copy).
+
+diff --git a/crates/metal2vulkan-runtime/src/command_buffer/mod.rs b/crates/metal2vulkan-runtime/src/command_buffer/mod.rs
+index fddfbca..b5f3527 100644
+--- a/crates/metal2vulkan-runtime/src/command_buffer/mod.rs
++++ b/crates/metal2vulkan-runtime/src/command_buffer/mod.rs
+@@ -1743,6 +1743,33 @@ fn write_fields(upload: &Upload, table: u64, set: u64, count: u64) -> Result<(),
+     Ok(())
+ }
+ 
++/// NegroniMetal (m2v/0004): `NEGRONIMETAL_HOST_INVALIDATE` turns `invalidate_host_imports` off, read once per
++/// process: `0` = off in every process, `off:NAME,NAME` = off in the processes of those names (the executable's file
++/// name), anything else or unset = on (as before). Off is for processes no CPU reader of GPU-written imports depends on
++/// (backboardd composes on the GPU and the kernel copies its framebuffer on the GPU): the invalidate went over every
++/// import a command buffer used, read or written, whole (about 23 MB a command buffer in backboardd), through the
++/// kernel's CPU_PREP, as each command buffer completed.
++fn host_invalidate_off() -> bool {
++    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *OFF.get_or_init(|| {
++        let Ok(value) = std::env::var("NEGRONIMETAL_HOST_INVALIDATE") else {
++            return false;
++        };
++        let value = value.trim();
++        if value == "0" {
++            return true;
++        }
++        let Some(names) = value.strip_prefix("off:") else {
++            return false;
++        };
++        let me = std::env::current_exe()
++            .ok()
++            .and_then(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
++            .unwrap_or_default();
++        !me.is_empty() && names.split(',').any(|name| name.trim() == me)
++    })
++}
++
+ impl CommandBuffer {
+     /// NegroniMetal: drop the CPU's cache lines over every host import its commands used whose
+     /// memory type is host-visible but not host-coherent (`memory::incoherent_host_candidates`):
+@@ -1757,6 +1784,9 @@ impl CommandBuffer {
+     /// left alone.
+     fn invalidate_host_imports(&self) {
+         use vk::MemoryPropertyFlags as P;
++        if host_invalidate_off() {
++            return;
++        }
+         let used = self.used_resources();
+         let shared = self.device().shared();
+         let mut ranges: Vec<vk::MappedMemoryRange<'_>> = Vec::new();

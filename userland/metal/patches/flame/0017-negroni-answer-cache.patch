@@ -1,0 +1,37 @@
+NegroniMetal change to ios-flame 745c434 phone/metal2 (after flame/0016): askAnswer keeps each (selector, argument) answer
+of the device (supportsFamily:, the pixel-format queries) for the life of the device; a refusal is kept too and logged once.
+CoreAnimation asks them for every IOSurface of every frame (MetalContext::is_viable_texture_from_iosurface ->
+MTLPixelFormatGetInfoForDevice), and the runtime built Vec<RowAudit> family rows for each supportsFamily: answer (boot 23:
+a quarter of backboardd render-server busy samples).
+
+diff --git a/phone/metal2/NativeBridgeMetalFrontend.mm b/phone/metal2/NativeBridgeMetalFrontend.mm
+index 441ca07..4a0a464 100644
+--- a/phone/metal2/NativeBridgeMetalFrontend.mm
++++ b/phone/metal2/NativeBridgeMetalFrontend.mm
+@@ -2355,9 +2355,25 @@ static std::string mslOptions(MTLCompileOptions *o) {
+ static std::unordered_map<SEL,uint64_t> gAnswers;
+ static NSUInteger countAnswer(id,SEL cmd) {return (NSUInteger)gAnswers.at(cmd);}
+ static BOOL flagAnswer(id,SEL cmd) {return gAnswers.at(cmd)!=0;}
++// NegroniMetal (flame/0017): an answer with an argument is the same for the life of the device, so it is asked once per
++// (selector, argument) and kept (a refusal too, logged once). CoreAnimation asks supportsFamily: and the pixel-format queries
++// behind MTLPixelFormatGetInfoForDevice for every IOSurface of every frame (CA::OGL::MetalContext::is_viable_texture_from_iosurface),
++// and the runtime built its family rows (Vec<RowAudit>) for each supportsFamily: answer: boot 23 caught backboardd's render
++// server there in a quarter of its busy samples.
++struct AskKey {SEL cmd;NSUInteger arg;bool operator==(const AskKey &o) const {return cmd==o.cmd && arg==o.arg;}};
++struct AskKeyHash {size_t operator()(const AskKey &k) const {return std::hash<const void *>()((const void *)k.cmd)*31u ^ std::hash<NSUInteger>()(k.arg);}};
++static std::mutex gAskLock;
++static std::unordered_map<AskKey,uint64_t,AskKeyHash> gAskCache;
+ static uint64_t askAnswer(SEL cmd,NSUInteger arg) {
++ {
++  std::lock_guard<std::mutex> lock(gAskLock);
++  auto hit=gAskCache.find(AskKey{cmd,arg});
++  if(hit!=gAskCache.end())return hit->second;
++ }
+  uint64_t value=0;
+- if(!nmb_device_answer(gDevice,sel_getName(cmd),arg,&value)){NBLOG(@"native-metal: %s(%lu): %@",sel_getName(cmd),(unsigned long)arg,lastError());return 0;}
++ if(!nmb_device_answer(gDevice,sel_getName(cmd),arg,&value)){NBLOG(@"native-metal: %s(%lu): %@",sel_getName(cmd),(unsigned long)arg,lastError());value=0;}
++ std::lock_guard<std::mutex> lock(gAskLock);
++ if(gAskCache.size()<4096)gAskCache.emplace(AskKey{cmd,arg},value);
+  return value;
+ }
+ static NSUInteger countArgAnswer(id,SEL cmd,NSUInteger arg) {return (NSUInteger)askAnswer(cmd,arg);}
