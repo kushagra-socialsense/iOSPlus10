@@ -3,10 +3,10 @@ host import invalidate (m2v/0001) off: 0 = every process, off:NAME,NAME = those 
 For processes without CPU readers of GPU-written imports (backboardd: GPU composition, GPU framebuffer copy).
 
 diff --git a/crates/metal2vulkan-runtime/src/command_buffer/mod.rs b/crates/metal2vulkan-runtime/src/command_buffer/mod.rs
-index fddfbca..b5f3527 100644
+index bb618d8..c871ec5 100644
 --- a/crates/metal2vulkan-runtime/src/command_buffer/mod.rs
 +++ b/crates/metal2vulkan-runtime/src/command_buffer/mod.rs
-@@ -1743,6 +1743,33 @@ fn write_fields(upload: &Upload, table: u64, set: u64, count: u64) -> Result<(),
+@@ -1777,6 +1777,33 @@ fn write_fields(upload: &Upload, table: u64, set: u64, count: u64) -> Result<(),
      Ok(())
  }
  
@@ -40,7 +40,7 @@ index fddfbca..b5f3527 100644
  impl CommandBuffer {
      /// NegroniMetal: drop the CPU's cache lines over every host import its commands used whose
      /// memory type is host-visible but not host-coherent (`memory::incoherent_host_candidates`):
-@@ -1757,6 +1784,9 @@ impl CommandBuffer {
+@@ -1791,6 +1818,9 @@ impl CommandBuffer {
      /// left alone.
      fn invalidate_host_imports(&self) {
          use vk::MemoryPropertyFlags as P;

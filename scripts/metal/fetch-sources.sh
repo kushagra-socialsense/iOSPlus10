@@ -1,7 +1,7 @@
 #!/bin/bash
 # Fetch the sources of the Metal path into out/metal/src (git-ignored):
 #   1. metal2vulkan (steelbrain/metal2vulkan, GPL-2.0-or-later OR LGPL-3.0-or-later) at the submodule's pin
-#      (f6a96b7d since 2026-10-27; UniXNU and ios-flame use 720ef1ce), plus the bridge patches from ios-flame
+#      (624bab3 since 2026-12-10, f6a96b7d before: m2v-f6a96b7d/ keeps its patches; ios-flame uses 720ef1ce), plus the bridge patches from ios-flame
 #      (0001-0006 from UniXNU, 0100-0101 flame; rebased copies in userland/metal/patches/m2v-flame for a newer pin).
 #   2. ios-flame's Metal v2 frontend + bridge (MIT; phone/metal2/{NativeBridgeMetalFrontend.*,bridge/*})
 #      exported from the external/ios-flame submodule's git objects at FLAME_COMMIT (no copy in this repo),

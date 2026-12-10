@@ -3,10 +3,10 @@ counters for CommandBuffer::invalidate_host_imports (calls with ranges, ranges, 
 telemetry through the C symbol m2v_negroni_host_invalidate_stat (flame/0006), with no bridge ABI change.
 
 diff --git a/crates/metal2vulkan-runtime/src/command_buffer/mod.rs b/crates/metal2vulkan-runtime/src/command_buffer/mod.rs
-index ec1d81e2..e55715a4 100644
+index 4818863..bb618d8 100644
 --- a/crates/metal2vulkan-runtime/src/command_buffer/mod.rs
 +++ b/crates/metal2vulkan-runtime/src/command_buffer/mod.rs
-@@ -1783,6 +1783,10 @@ impl CommandBuffer {
+@@ -1820,6 +1820,10 @@ impl CommandBuffer {
              }
          }
          if !ranges.is_empty() {
@@ -17,7 +17,7 @@ index ec1d81e2..e55715a4 100644
              // SAFETY: each range is a live import of this device (the command buffer holds its
              // buffer), host-visible, mapped at the caller's pointer for its whole size.
              let _ = unsafe { shared.vk().invalidate_mapped_memory_ranges(&ranges) };
-@@ -4790,3 +4794,17 @@ fn life(kernel: &KernelTimes, times: &Times) -> Life {
+@@ -4910,3 +4914,17 @@ fn life(kernel: &KernelTimes, times: &Times) -> Life {
          completed: times.completed,
      }
  }
